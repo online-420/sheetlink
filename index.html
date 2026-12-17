@@ -81,97 +81,95 @@ input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(-
 <main>
   <h1>4.20 Sheetlink</h1>
   <p class="sub" id="sub"></p>
-
   <section id="gate">
     <form id="pinForm" autocomplete="off">
       <div class="pin-row">
         <input id="pin" type="password" inputmode="numeric" placeholder="Access PIN" aria-label="Access PIN" autofocus>
-        <button class="btn" type="submit">Buka</button>
+        <button class="btn" id="btn" type="submit">Buka</button>
       </div>
       <p class="err" id="err" role="alert"></p>
     </form>
   </section>
-
   <nav class="links locked" id="links"></nav>
   <button class="lock" id="lockBtn" type="button" hidden>Kunci lagi</button>
 </main>
-
 <script>
-/* ============================================================
-   EDIT DI SINI
-   ============================================================ */
+// EDIT DI SINI: tempel URL Web App dari Apps Script (akhiran /exec)
+const API = "https://script.google.com/macros/s/AKfycbz3GjMwcNNRynFZKDDnR8pRF9BL7hQEAzBVRpUW9dG60uvDAvl0zgnisrdVltdVN2hCkg/exec";
+const PAGE = "sheetlink";
+const SHOW_LOCKED = true; // tampilkan nama link (redup) sebelum PIN
 
-// PIN untuk masuk
-const ACCESS_PIN = "420420";
-
-// Daftar link. Tambah link baru = tambah satu baris { name, url }.
-const LINKS = [
-  { name: "Daily Shipment", url: "https://docs.google.com/spreadsheets/d/1UjbWhsFYags1GGhpCLI506650hYvDODbo0b4iWrOWBk/edit?gid=1194108494#gid=1194108494" },
-  { name: "Data Freestuff", url: "https://docs.google.com/spreadsheets/d/1P0rtq5l9JtWAhuCN_rg6oMZF5y7MemWq4DICd1MIz1U/edit?gid=0#gid=0" },
-  { name: "Rekap Retur", url: "https://docs.google.com/spreadsheets/d/1G2R5TtFYHpPrP-2QRUS176Se9ymEB2JCLu4LSc-kslQ/edit?gid=0#gid=0" },
-  // { name: "Link 4", url: "https://docs.google.com/spreadsheets/d/..." },
-];
-
-// Buka link di tab baru? (true = tab baru, false = tab yang sama)
-const OPEN_IN_NEW_TAB = true;
-
-/* ============================================================
-   Di bawah ini tidak perlu diubah
-   ============================================================ */
 const $ = id => document.getElementById(id);
-const KEY = "sheetlink_unlocked";
+const KEY = "420_token";
+const store = {
+  get(){ try { return sessionStorage.getItem(KEY); } catch(_){ return null; } },
+  set(v){ try { v ? sessionStorage.setItem(KEY, v) : sessionStorage.removeItem(KEY); } catch(_){} }
+};
+let token = null, names = [];
 
-function renderLinks(unlocked){
+function render(links, unlocked){
   const box = $("links");
   box.innerHTML = "";
   box.classList.toggle("locked", !unlocked);
-  LINKS.forEach(({name, url}) => {
+  links.forEach(({name, url}) => {
     const a = document.createElement("a");
     a.className = "link";
-    // Saat terkunci, href tidak dipasang, jadi tidak bisa diklik atau di-Tab
-    if (unlocked){
-      a.href = url;
-      if (OPEN_IN_NEW_TAB){ a.target = "_blank"; a.rel = "noopener noreferrer"; }
-    } else {
-      a.setAttribute("aria-disabled", "true");
-    }
+    if (unlocked){ a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; } else a.setAttribute("aria-disabled", "true");
     a.innerHTML = '<span></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>';
     a.firstChild.textContent = name;
     box.appendChild(a);
   });
 }
 
-function setUnlocked(on){
-  $("gate").hidden = on;
-  $("lockBtn").hidden = !on;
-  $("sub").textContent = on ? "Pilih link." : "Masukkan PIN untuk membuka link.";
-  renderLinks(on);
-  if (!on) $("pin").value = "";
+function setLocked(){
+  token = null; store.set(null);
+  $("gate").hidden = false; $("lockBtn").hidden = true;
+  $("sub").textContent = "Masukkan PIN untuk membuka link.";
+  $("pin").value = "";
+  render(names.map(name => ({name})), false);
+}
+
+async function call(body){
+  // Tanpa header khusus, supaya tidak kena blokir CORS
+  const res = await fetch(API, { method: "POST", body: JSON.stringify(body) });
+  return res.json();
+}
+
+async function unlock(body){
+  $("btn").disabled = true;
+  $("err").textContent = "Mengecek…";
+  try {
+    const data = await call({ page: PAGE, ...body });
+    if (!data.ok){ setLocked(); $("err").textContent = data.error; return; }
+    token = data.token; store.set(token);
+    $("err").textContent = "";
+    $("gate").hidden = true; $("lockBtn").hidden = false;
+    $("sub").textContent = "Pilih link.";
+    render(data.links, true);
+  } catch(_){
+    $("err").textContent = "Gagal terhubung ke server. Coba lagi.";
+  } finally {
+    $("btn").disabled = false;
+  }
 }
 
 $("pinForm").addEventListener("submit", e => {
   e.preventDefault();
-  const f = $("pin");
-  if (f.value === ACCESS_PIN){
-    try { sessionStorage.setItem(KEY, "1"); } catch(_){}
-    $("err").textContent = "";
-    setUnlocked(true);
-  } else {
-    $("err").textContent = "PIN salah. Coba lagi.";
-    f.value = "";
-    f.classList.remove("shake"); void f.offsetWidth; f.classList.add("shake");
-  }
+  if ($("pin").value) unlock({ pin: $("pin").value });
 });
 
 $("lockBtn").addEventListener("click", () => {
-  try { sessionStorage.removeItem(KEY); } catch(_){}
-  setUnlocked(false);
-  $("pin").focus();
+  call({ action: "logout", token }).catch(() => {});
+  setLocked();
 });
 
-let saved = false;
-try { saved = sessionStorage.getItem(KEY) === "1"; } catch(_){}
-setUnlocked(saved);
+const saved = store.get();
+setLocked();
+if (SHOW_LOCKED) fetch(API).then(r => r.json()).then(d => {
+  names = d.names;
+  if (!token && $("lockBtn").hidden) render(names.map(name => ({name})), false);
+}).catch(() => {});
+if (saved) unlock({ token: saved });
 </script>
 </body>
 </html>
